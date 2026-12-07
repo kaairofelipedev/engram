@@ -11,6 +11,13 @@ import (
 // markdown string with YAML frontmatter, an H1 title, the content body,
 // and a wikilinks footer section.
 func ObservationToMarkdown(obs store.Observation) string {
+	return observationToMarkdown(obs, true)
+}
+
+// observationToMarkdown renders obs. linkTopic controls the topic footer link:
+// the exporter passes false when no topic hub will exist for the prefix, so the
+// note never carries a wikilink to a missing file.
+func observationToMarkdown(obs store.Observation, linkTopic bool) string {
 	var sb strings.Builder
 
 	topicKey := ""
@@ -54,7 +61,11 @@ func ObservationToMarkdown(obs store.Observation) string {
 	sb.WriteString("\n")
 
 	// ── Wikilinks Footer ──────────────────────────────────────────────────────
-	wikilinks := buildWikilinks(obs.SessionID, topicKey)
+	linkedTopicKey := topicKey
+	if !linkTopic {
+		linkedTopicKey = ""
+	}
+	wikilinks := buildWikilinks(obs.SessionID, linkedTopicKey)
 	if len(wikilinks) > 0 {
 		sb.WriteString("\n---\n")
 		for _, link := range wikilinks {
@@ -66,25 +77,54 @@ func ObservationToMarkdown(obs store.Observation) string {
 	return sb.String()
 }
 
+// hubLinkRoot is the vault-relative folder that holds every exported note.
+// Hub links use the full vault path so an unrelated note with the same
+// basename elsewhere in the vault can never capture them.
+const hubLinkRoot = "engram"
+
 // buildWikilinks returns the wikilink lines for a given session ID and topic key.
-// Session wikilink: [[session-{session_id}]] (only when session_id != "")
-// Topic wikilink: [[topic-{prefix}]] (only when topic_key != "")
-// where prefix = everything before the last "/" in topic_key, with "/" → "--"
+// Each link targets the hub file the exporter actually writes, with the legacy
+// readable name as alias:
+//
+//	*Session*: [[engram/_sessions/{sessionHubFileName without .md}|session-{id}]]
+//	*Topic*: [[engram/_topics/{topicHubBaseName}|topic-{prefix with "/" → "--"}]]
+//
+// The session link is omitted when session_id is empty, the topic link when
+// topic_key is empty.
 func buildWikilinks(sessionID, topicKey string) []string {
 	var links []string
 
 	if sessionID != "" {
-		links = append(links, fmt.Sprintf("*Session*: [[session-%s]]", sessionID))
+		links = append(links, fmt.Sprintf("*Session*: [[%s|%s]]",
+			sessionHubLinkTarget(sessionID), "session-"+sessionID))
 	}
 
 	if topicKey != "" {
-		prefix := topicPrefix(topicKey)
-		// Replace "/" with "--" for filesystem-safe wikilink names
-		prefixSafe := strings.ReplaceAll(prefix, "/", "--")
-		links = append(links, fmt.Sprintf("*Topic*: [[topic-%s]]", prefixSafe))
+		base := topicHubBaseName(topicPrefix(topicKey))
+		links = append(links, fmt.Sprintf("*Topic*: [[%s|%s]]",
+			topicHubLinkTarget(base), "topic-"+base))
 	}
 
 	return links
+}
+
+// sessionHubLinkTarget is the vault path, without extension, of the hub that
+// the exporter writes for sessionID (see sessionHubFileName).
+func sessionHubLinkTarget(sessionID string) string {
+	base := strings.TrimSuffix(sessionHubFileName(sessionID), ".md")
+	base = strings.ReplaceAll(base, "\\", "/")
+	return hubLinkRoot + "/_sessions/" + base
+}
+
+// topicHubBaseName is the file name, without extension, of the topic hub for
+// a topic prefix: "/" becomes "--" so the hub stays a single file.
+func topicHubBaseName(prefix string) string {
+	return strings.ReplaceAll(prefix, "/", "--")
+}
+
+// topicHubLinkTarget is the vault path, without extension, of a topic hub.
+func topicHubLinkTarget(base string) string {
+	return hubLinkRoot + "/_topics/" + base
 }
 
 // topicPrefix extracts the prefix from a topic_key.

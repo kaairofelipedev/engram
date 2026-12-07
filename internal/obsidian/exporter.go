@@ -314,6 +314,29 @@ func (e *Exporter) Export() (*ExportResult, error) {
 		}
 	}
 
+	// Topic hubs exist only for prefixes with enough live notes, so count them
+	// first: a note links its topic only when the hub will be there (a scoped
+	// run also trusts a shared hub already on disk).
+	topicCounts := make(map[string]int)
+	for _, obs := range data.Observations {
+		if obs.DeletedAt != nil || !e.matchesFilters(obs) {
+			continue
+		}
+		if prefix := obsTopicPrefix(obs); prefix != "" {
+			topicCounts[prefix]++
+		}
+	}
+	topicHubExists := func(prefix string) bool {
+		if ShouldCreateTopicHub(topicCounts[prefix]) {
+			return true
+		}
+		if fullScope {
+			return false
+		}
+		_, err := os.Stat(filepath.Join(topicsDir, topicHubBaseName(prefix)+".md"))
+		return err == nil
+	}
+
 	for _, obs := range data.Observations {
 		// Skip deleted
 		if obs.DeletedAt != nil {
@@ -373,7 +396,8 @@ func (e *Exporter) Export() (*ExportResult, error) {
 		}
 
 		// Generate markdown content
-		content := ObservationToMarkdown(obs)
+		prefix := obsTopicPrefix(obs)
+		content := observationToMarkdown(obs, prefix != "" && topicHubExists(prefix))
 
 		// Check idempotency: if file exists and content unchanged, skip
 		if existing, err := os.ReadFile(absPath); err == nil {
@@ -518,7 +542,7 @@ func (e *Exporter) Export() (*ExportResult, error) {
 		if !ShouldCreateTopicHub(len(refs)) {
 			continue
 		}
-		safeName := strings.ReplaceAll(prefix, "/", "--")
+		safeName := topicHubBaseName(prefix)
 		hubPath := filepath.Join(topicsDir, safeName+".md")
 		content := TopicHubMarkdown(prefix, refs)
 		var writeErr error
