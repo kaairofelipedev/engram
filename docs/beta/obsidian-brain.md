@@ -124,11 +124,11 @@ aliases:
 **Learned**: Obsidian graph only shows wikilinks between real .md files...
 
 ---
-*Session*: [[session-session-abc123]]
-*Topic*: [[topic-architecture--obsidian-plugin]]
+*Session*: [[engram/_sessions/session-abc123|session-session-abc123]]
+*Topic*: [[engram/_topics/architecture--obsidian-plugin|topic-architecture--obsidian-plugin]]
 ```
 
-The wikilinks at the bottom are what give the graph view its connections. Obsidian indexes them automatically.
+The wikilinks at the bottom are what give the graph view its connections. Obsidian indexes them automatically. Each link targets the hub file the exporter writes (session IDs with a Windows-forbidden character, such as `:resume:N`, link to their `~engram-session-<sha256>` hub), with the readable name as alias. The topic link is written only when the topic has a hub.
 
 ### Hub Notes
 

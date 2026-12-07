@@ -67,13 +67,13 @@ func TestObservationToMarkdown(t *testing.T) {
 		}
 
 		// Session wikilink
-		if !strings.Contains(got, "[[session-abc123]]") {
-			t.Errorf("expected session wikilink [[session-abc123]], not found")
+		if !strings.Contains(got, "[[engram/_sessions/abc123|session-abc123]]") {
+			t.Errorf("expected session wikilink to engram/_sessions/abc123, not found")
 		}
 
 		// Topic wikilink — prefix = "auth" (first segment of "auth/jwt")
-		if !strings.Contains(got, "[[topic-auth]]") {
-			t.Errorf("expected topic wikilink [[topic-auth]], not found")
+		if !strings.Contains(got, "[[engram/_topics/auth|topic-auth]]") {
+			t.Errorf("expected topic wikilink to engram/_topics/auth, not found")
 		}
 	})
 
@@ -100,13 +100,13 @@ func TestObservationToMarkdown(t *testing.T) {
 		}
 
 		// No topic wikilink should be emitted
-		if strings.Contains(got, "[[topic-") {
+		if strings.Contains(got, "*Topic*") || strings.Contains(got, "_topics/") {
 			t.Errorf("expected no topic wikilink when topic_key is nil, but found one")
 		}
 
 		// Session wikilink must still be present
-		if !strings.Contains(got, "[[session-sess-001]]") {
-			t.Errorf("expected session wikilink [[session-sess-001]]")
+		if !strings.Contains(got, "[[engram/_sessions/sess-001|session-sess-001]]") {
+			t.Errorf("expected session wikilink to engram/_sessions/sess-001")
 		}
 	})
 
@@ -129,13 +129,13 @@ func TestObservationToMarkdown(t *testing.T) {
 		got := ObservationToMarkdown(obs)
 
 		// No session wikilink when session_id is empty
-		if strings.Contains(got, "[[session-]]") {
+		if strings.Contains(got, "*Session*") || strings.Contains(got, "_sessions/") {
 			t.Errorf("expected no empty session wikilink, but found [[session-]]")
 		}
 
 		// Topic wikilink must still be present — prefix = "arch"
-		if !strings.Contains(got, "[[topic-arch]]") {
-			t.Errorf("expected topic wikilink [[topic-arch]]")
+		if !strings.Contains(got, "[[engram/_topics/arch|topic-arch]]") {
+			t.Errorf("expected topic wikilink to engram/_topics/arch")
 		}
 	})
 
@@ -164,10 +164,57 @@ func TestObservationToMarkdown(t *testing.T) {
 		// Re-reading: "[[topic-{prefix}]] where prefix = topic_key split on last '/'"
 		// For "architecture/obsidian-plugin/explore" → split on last "/" → prefix = "architecture/obsidian-plugin"
 		// In the wikilink, "/" → "--" → [[topic-architecture--obsidian-plugin]]
-		if !strings.Contains(got, "[[topic-architecture--obsidian-plugin]]") {
+		if !strings.Contains(got, "[[engram/_topics/architecture--obsidian-plugin|topic-architecture--obsidian-plugin]]") {
 			t.Errorf("expected topic wikilink [[topic-architecture--obsidian-plugin]] for topic_key=%q, got:\n%s", topicKey, got)
 		}
 	})
+}
+
+func TestBuildWikilinksTargetHubFiles(t *testing.T) {
+	resumeID := "69c979d8-7897-451b-aedf-be475319b9b1:resume:3"
+	cases := []struct {
+		name      string
+		sessionID string
+		topicKey  string
+		want      []string
+	}{
+		{
+			name:      "common session id",
+			sessionID: "5dda2941-b58e-46e2-98b1-5fa33050769a",
+			want:      []string{"*Session*: [[engram/_sessions/5dda2941-b58e-46e2-98b1-5fa33050769a|session-5dda2941-b58e-46e2-98b1-5fa33050769a]]"},
+		},
+		{
+			name:      "resume id links the digest hub",
+			sessionID: resumeID,
+			want:      []string{"*Session*: [[engram/_sessions/~engram-session-f1a29780ab555d7f1b531e32d8461eb07e2160e4eb10d29c1878168164d04d21|session-" + resumeID + "]]"},
+		},
+		{
+			name:      "nested session id stays nested",
+			sessionID: "sdd/change-2026-09-10/summary",
+			want:      []string{"*Session*: [[engram/_sessions/sdd/change-2026-09-10/summary|session-sdd/change-2026-09-10/summary]]"},
+		},
+		{
+			name:     "topic prefix uses the hub file name",
+			topicKey: "architecture/obsidian-plugin/explore",
+			want:     []string{"*Topic*: [[engram/_topics/architecture--obsidian-plugin|topic-architecture--obsidian-plugin]]"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := buildWikilinks(tc.sessionID, tc.topicKey)
+			if strings.Join(got, "|") != strings.Join(tc.want, "|") {
+				t.Fatalf("buildWikilinks(%q, %q) = %q, want %q", tc.sessionID, tc.topicKey, got, tc.want)
+			}
+		})
+	}
+
+	// The link target must name the file the exporter writes.
+	for _, id := range []string{"abc123", resumeID, "sdd/x/y"} {
+		target := strings.TrimPrefix(sessionHubLinkTarget(id), "engram/_sessions/")
+		if target+".md" != sessionHubFileName(id) {
+			t.Errorf("session %q: link target %q does not match hub file %q", id, target, sessionHubFileName(id))
+		}
+	}
 }
 
 func min(a, b int) int {

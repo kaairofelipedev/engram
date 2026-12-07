@@ -4,8 +4,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -1800,5 +1802,73 @@ func TestProjectScopedExportKeepsUntrackedNotesAndHubs(t *testing.T) {
 	}
 	if _, tracked := readStateFiles(t, engRoot).Files[9]; !tracked {
 		t.Error("project-scoped export dropped another project's sync state entry")
+	}
+}
+
+func TestExportFooterLinksResolveToHubFiles(t *testing.T) {
+	vault := t.TempDir()
+	obs := func(id int64, sessionID string, topicKey *string) store.Observation {
+		return store.Observation{
+			ID:        id,
+			SessionID: sessionID,
+			TopicKey:  topicKey,
+			Type:      "decision",
+			Title:     fmt.Sprintf("Note %d", id),
+			Content:   "content",
+			Scope:     "project",
+			CreatedAt: "2026-12-07T00:00:00Z",
+			UpdatedAt: "2026-12-07T00:00:00Z",
+			Project:   strPtr("engram"),
+		}
+	}
+	resumeID := "69c979d8-7897-451b-aedf-be475319b9b1:resume:3"
+	ms := &mockStore{exportData: &store.ExportData{
+		Sessions: []store.Session{{ID: "plain-session", Project: "engram"}, {ID: resumeID, Project: "engram"}},
+		Observations: []store.Observation{
+			obs(1, "plain-session", strPtr("auth/jwt")),
+			obs(2, resumeID, strPtr("auth/session")),
+			obs(3, resumeID, strPtr("lonely/topic")), // single note: no topic hub
+		},
+	}}
+
+	result, err := NewExporter(ms, ExportConfig{VaultPath: vault, GraphConfig: GraphConfigSkip}).Export()
+	if err != nil {
+		t.Fatalf("Export() error: %v", err)
+	}
+	if len(result.Errors) != 0 {
+		t.Fatalf("Export() errors: %v", result.Errors)
+	}
+
+	linkRe := regexp.MustCompile(`\[\[([^\]|#]+)(?:\|[^\]]*)?\]\]`)
+	links := 0
+	err = filepath.WalkDir(filepath.Join(vault, "engram"), func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".md") {
+			return err
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, m := range linkRe.FindAllStringSubmatch(string(body), -1) {
+			target := m[1]
+			if !strings.HasPrefix(target, "engram/") {
+				continue // hub → note links use bare slugs
+			}
+			links++
+			if _, err := os.Stat(filepath.Join(vault, filepath.FromSlash(target)+".md")); err != nil {
+				t.Errorf("%s: wikilink [[%s]] has no target file", path, target)
+			}
+		}
+		if strings.Contains(string(body), "[[session-") || strings.Contains(string(body), "[[topic-") {
+			t.Errorf("%s: legacy [[session-/[[topic- link left", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk: %v", err)
+	}
+	// Three session links plus two topic links (the lonely topic has no hub).
+	if links != 5 {
+		t.Fatalf("found %d footer hub links, want 5", links)
 	}
 }
